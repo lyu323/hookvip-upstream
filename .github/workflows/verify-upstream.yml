@@ -1,8 +1,7 @@
 name: Verify upstream release
 
 on:
-  push:
-    branches: [main]
+  # 不监听 push：本工作流会回写 main，监听 push 会自触发循环
   workflow_dispatch:
   schedule:
     - cron: '37 4 * * 1'
