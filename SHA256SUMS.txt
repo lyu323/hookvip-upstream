@@ -1,2 +1,1 @@
-# 由 .github/workflows/verify-upstream.yml 从官方 Release 资产实测后写入
-# 格式：<sha256>  <官方资产名>
+e3e187803a2fccd60ca1d5c12517bab869206573953a86c53adcce35eb60a089  HookVip-v4.1.7-release.Apk
