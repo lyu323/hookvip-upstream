@@ -1,0 +1,80 @@
+name: Verify upstream release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '37 4 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch official latest release metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh api repos/Xposed-Modules-Repo/top.hookvip.pro/releases/latest > rel.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('rel.json'))
+          a = [x for x in d['assets'] if x['name'].lower().endswith('.apk')][0]
+          open('meta.env','w').write(
+              "TAG=%s\nVER=%s\nASSET=%s\nSIZE=%s\nURL=%s\nPUB=%s\n" % (
+              d['tag_name'], d['name'], a['name'], a['size'],
+              a['browser_download_url'], d['published_at']))
+          PY
+          cat meta.env >> "$GITHUB_OUTPUT"
+
+      - name: Download official asset and verify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          curl -sSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/octet-stream" -o official.apk \
+            "https://api.github.com/repos/Xposed-Modules-Repo/top.hookvip.pro/releases/assets/$(python3 -c "import json;d=json.load(open('rel.json'));print([x for x in d['assets'] if x['name'].lower().endswith('.apk')][0]['id'])")"
+          test "$(stat -c%s official.apk)" = "${{ steps.meta.outputs.SIZE }}"
+          python3 - <<'PY'
+          import zipfile, hashlib
+          b = open('official.apk','rb').read()
+          z = zipfile.ZipFile('official.apk')
+          assert z.testzip() is None, 'ZIP 校验失败'
+          names = z.namelist()
+          sig = [n for n in names if n.startswith('META-INF/') and (
+                 n.endswith('.RSA') or n.endswith('.DSA') or n.endswith('.EC'))]
+          assert sig, '未找到 v1 签名块'
+          print('ZIP 完整，条目', len(names), '签名块', sig[:3])
+          print('sha256', hashlib.sha256(b).hexdigest())
+          open('sha.txt','w').write(hashlib.sha256(b).hexdigest() + '\n')
+          PY
+          echo "$(cat sha.txt)  ${{ steps.meta.outputs.ASSET }}" > SHA256SUMS.txt
+          {
+            echo '# 上游最新版本'; echo;
+            echo '- 版本：`${{ steps.meta.outputs.VER }}`';
+            echo '- Tag：`${{ steps.meta.outputs.TAG }}`';
+            echo '- 发布时间：${{ steps.meta.outputs.PUB }}';
+            echo '- 官方资产：`${{ steps.meta.outputs.ASSET }}`（${{ steps.meta.outputs.SIZE }} 字节）';
+            echo '- 官方直链：${{ steps.meta.outputs.URL }}';
+            echo '- SHA-256：`'$(cat sha.txt)'`'; echo;
+            echo '> 由 CI 从官方 Release 资产实测生成；本仓库不存放 APK。';
+          } > VERSION.md
+
+      - name: Commit text-only results
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add SHA256SUMS.txt VERSION.md
+          if git diff --cached --quiet; then echo '校验值未变化'; else
+            git commit -m "ci: 核对上游 ${{ steps.meta.outputs.VER }} 官方资产校验值"
+            git push
+          fi
