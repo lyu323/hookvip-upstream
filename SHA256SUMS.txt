@@ -1,0 +1,2 @@
+# 由 .github/workflows/verify-upstream.yml 从官方 Release 资产实测后写入
+# 格式：<sha256>  <官方资产名>
